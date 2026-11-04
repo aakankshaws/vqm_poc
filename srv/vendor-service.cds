@@ -1,7 +1,7 @@
 using { API_INSPECTIONLOT_SRV as external } from './external/API_INSPECTIONLOT_SRV';
 using { vqc.Certificates as DbCertificates, vqc.CertificateResults as DbCertificateResults } from '../db/schema';
 
-@path: '/vendor'
+@path: 'vendor'
 @requires: 'Vendor'
 service VendorService {
 
@@ -52,18 +52,29 @@ service VendorService {
     Supplier;
 
   // Local entities, no drafts: status is handled by our own logic.
-  // $user.supplier is multi-valued: CAP turns it into "supplier in (...)"
+  // $user.supplier is multi-valued: CAP turns it into "supplier in (...)".
+  // Vendors only READ these entities directly. Every change goes through an
+  // action (createCertificate, saveDraft, signAndSubmit), so valuation, status
+  // and the signed PDF cannot be written by hand.
   @restrict: [
-    { grant: '*', to: 'Vendor', where: 'supplier = $user.supplier' }
+    { grant: 'READ', to: 'Vendor', where: 'supplier = $user.supplier' },
+    { grant: ['saveDraft', 'previewPdf', 'signAndSubmit'], to: 'Vendor', where: 'supplier = $user.supplier' }
   ]
   entity Certificates as projection on DbCertificates actions {
     // Saves the values, computes the valuation, status Created -> InProgress.
     // One entry per characteristic (rule 4.4 no. 5).
     action saveDraft(results : many ResultInput);
+
+    // Returns the PDF (header + results) as base64. Stores nothing (rule 4.4 no. 8).
+    action previewPdf() returns LargeBinary;
+
+    // Stamps "Signed by <supplier name> on <date time>", stores the PDF in
+    // "pdf", sets signedBy / signedAt and status Completed.
+    action signAndSubmit();
   };
 
   @restrict: [
-    { grant: '*', to: 'Vendor', where: 'certificate.supplier = $user.supplier' }
+    { grant: 'READ', to: 'Vendor', where: 'certificate.supplier = $user.supplier' }
   ]
   entity CertificateResults as projection on DbCertificateResults;
 

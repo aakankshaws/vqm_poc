@@ -1,5 +1,8 @@
 const cds = require('@sap/cds');
 const { parseEntry, valuate, formatValue } = require('./lib/valuation');
+const { buildCertificatePdf } = require('./lib/certificate-pdf');
+
+const log = cds.log('vendor');
 
 // POItems field name -> remote A_InspectionLot property name
 const POITEM_TO_LOT = {
@@ -113,6 +116,18 @@ async function readCharacteristics(s4, inspectionLot) {
   });
 }
 
+// Writes the results of a signed certificate to the inspection lot in S/4.
+// POC: only logs.
+async function writeResultsToS4(cert, results) {
+  log.info(`[S/4 stub] write ${results.length} results to inspection lot ${cert.inspectionLot}`);
+}
+
+// Attaches the signed PDF to the inspection lot in S/4.
+// POC: only logs.
+async function attachPdfToLot(cert, pdf) {
+  log.info(`[S/4 stub] attach PDF (${pdf.length} bytes) to inspection lot ${cert.inspectionLot}`);
+}
+
 module.exports = class VendorService extends cds.ApplicationService {
   async init() {
     // Connect to the remote S/4 service (mocked by cds watch until credentials are set)
@@ -139,6 +154,19 @@ module.exports = class VendorService extends cds.ApplicationService {
 
     const loadCertificate = id =>
       SELECT.one.from(DbCertificates).columns('ID', 'supplier', 'status').where({ ID: id });
+
+
+    // Everything of a certificate except the (large) pdf
+    const CERT_COLUMNS = Object.values(DbCertificates.elements)
+      .filter(e => !e.isAssociation && e.type !== 'cds.LargeBinary')
+      .map(e => e.name);
+    const loadFullCertificate = id => SELECT.one.from(DbCertificates).columns(...CERT_COLUMNS).where({ ID: id });
+    const loadResults = async id => {
+      const rows = await SELECT.from(DbResults).where({ certificate_ID: id });
+      return rows.sort((a, b) =>
+        (a.operation + a.characteristic).localeCompare(b.operation + b.characteristic)
+      );
+    };
 
     // For future actions: await this.assertCertificateAccess(req, id)
     this.assertCertificateAccess = async (req, id, opts) =>
@@ -297,7 +325,7 @@ module.exports = class VendorService extends cds.ApplicationService {
         supplierBatch
       });
       if (duplicate) {
-        return req.reject(409, 'A certificate for this material, revision and supplier batch already exists.');
+        return req.reject(409, 'Certificate already exists');
       }
 
       // 4. Copy the characteristics of the lot into results
@@ -406,6 +434,61 @@ module.exports = class VendorService extends cds.ApplicationService {
       if (cert.status === 'Created') {
         await UPDATE(DbCertificates).set({ status: 'InProgress' }).where({ ID: id });
       }
+    });
+
+
+    // ------------------------------------------------------------------
+    // Bound action: Certificates.previewPdf()  (stores nothing)
+    // ------------------------------------------------------------------
+    this.on('previewPdf', 'Certificates', async req => {
+      userSuppliers(req);
+      const cert = await loadFullCertificate(keyOf(req));
+      if (!cert) return req.reject(404, 'Certificate not found.');
+      checkCertificate(req, cert, { change: false });
+      if (cert.status === 'Completed') {
+        return req.reject(409, 'This certificate is already signed. Download the signed PDF instead.');
+      }
+      return buildCertificatePdf(cert, await loadResults(cert.ID));
+    });
+
+    // ------------------------------------------------------------------
+    // Bound action: Certificates.signAndSubmit()
+    // ------------------------------------------------------------------
+    this.on('signAndSubmit', 'Certificates', async req => {
+      userSuppliers(req);
+      const id = keyOf(req);
+      const cert = await loadFullCertificate(id);
+      if (!cert) return req.reject(404, 'Certificate not found.');
+      checkCertificate(req, cert); // own supplier, and not Completed
+
+      // Status flow: Created -> InProgress (first draft save) -> Completed
+      if (cert.status !== 'InProgress') {
+        return req.reject(409, 'Save the results as a draft before signing.');
+      }
+
+      // Every characteristic needs a value and a valuation
+      const results = await loadResults(id);
+      const incomplete = results
+        .filter(r => r.actualResult == null || r.valuation == null)
+        .map(r => `${r.characteristic} ${r.featureName ?? ''}`.trim());
+      if (incomplete.length) {
+        return req.reject(400, `Please complete these characteristics before signing: ${incomplete.join(', ')}.`);
+      }
+
+      // Same PDF as the preview, plus the signature line
+      const signedAt = new Date();
+      const pdf = await buildCertificatePdf(cert, results, { signedBy: cert.supplierName, signedAt });
+
+      // S/4 first: if it fails, the certificate stays InProgress and can be signed again
+      await writeResultsToS4(cert, results);
+      await attachPdfToLot(cert, pdf);
+
+      // Store the PDF and complete the certificate in one statement.
+      // The status condition stops two parallel signatures.
+      const changed = await UPDATE(DbCertificates)
+        .set({ pdf, status: 'Completed', signedBy: req.user.id, signedAt: signedAt.toISOString() })
+        .where({ ID: id, status: 'InProgress' });
+      if (!changed) return req.reject(409, 'This certificate was changed in the meantime. Please reload it.');
     });
 
     await super.init();
