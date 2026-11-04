@@ -1,0 +1,57 @@
+{
+  "name": "vqm-poc",
+  "version": "1.0.0",
+  "description": "Welcome to your new CAP project.",
+  "main": "index.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "cds": {
+    "requires": {
+      "auth": {
+        "kind": "mocked",
+        "users": {
+          "vendor1": {
+            "password": "vendor1",
+            "roles": [
+              "Vendor"
+            ],
+            "attr": {
+              "supplier": [
+                "10100"
+              ]
+            }
+          },
+          "vendor2": {
+            "password": "vendor2",
+            "roles": [
+              "Vendor"
+            ],
+            "attr": {
+              "supplier": [
+                "20200"
+              ]
+            }
+          }
+        }
+      },
+      "API_INSPECTIONLOT_SRV": {
+        "kind": "odata-v2",
+        "model": "srv/external/API_INSPECTIONLOT_SRV"
+      }
+    }
+  },
+  "dependencies": {
+    "@sap-cloud-sdk/connectivity": "^4",
+    "@sap-cloud-sdk/http-client": "^4",
+    "@sap-cloud-sdk/resilience": "^4",
+    "pdfmake": "^0.3.13"
+  },
+  "devDependencies": {
+    "jest": "^30.5.2"
+  }
+}

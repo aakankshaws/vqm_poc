@@ -1,0 +1,31 @@
+InspectionLot,InspPlanOperationInternalID,InspectionCharacteristic,InspectionSpecificationText,InspSpecIsQuantitative,InspectionSpecificationUnit,InspSpecLowerLimit,InspSpecUpperLimit
+10000000001,00000001,0010,Length,true,MM,49.9,50.1
+10000000001,00000001,0020,Hardness,true,HRC,58,62
+10000000001,00000001,0030,Surface appearance,false,,,
+10000000001,00000001,0040,Packaging condition,false,,,
+10000000001,00000001,0050,Wall thickness,true,MM,0.0285,0.0305
+10000000002,00000001,0010,Length,true,MM,49.9,50.1
+10000000002,00000001,0020,Hardness,true,HRC,58,62
+10000000002,00000001,0030,Surface appearance,false,,,
+10000000002,00000001,0040,Packaging condition,false,,,
+10000000002,00000001,0050,Wall thickness,true,MM,0.0285,0.0305
+10000000003,00000001,0010,Length,true,MM,49.9,50.1
+10000000003,00000001,0020,Hardness,true,HRC,58,62
+10000000003,00000001,0030,Surface appearance,false,,,
+10000000003,00000001,0040,Packaging condition,false,,,
+10000000003,00000001,0050,Wall thickness,true,MM,0.0285,0.0305
+10000000004,00000001,0010,Length,true,MM,49.9,50.1
+10000000004,00000001,0020,Hardness,true,HRC,58,62
+10000000004,00000001,0030,Surface appearance,false,,,
+10000000004,00000001,0040,Packaging condition,false,,,
+10000000004,00000001,0050,Wall thickness,true,MM,0.0285,0.0305
+10000000005,00000001,0010,Length,true,MM,49.9,50.1
+10000000005,00000001,0020,Hardness,true,HRC,58,62
+10000000005,00000001,0030,Surface appearance,false,,,
+10000000005,00000001,0040,Packaging condition,false,,,
+10000000005,00000001,0050,Wall thickness,true,MM,0.0285,0.0305
+10000000006,00000001,0010,Length,true,MM,49.9,50.1
+10000000006,00000001,0020,Hardness,true,HRC,58,62
+10000000006,00000001,0030,Surface appearance,false,,,
+10000000006,00000001,0040,Packaging condition,false,,,
+10000000006,00000001,0050,Wall thickness,true,MM,0.0285,0.0305

@@ -1,0 +1,413 @@
+const cds = require('@sap/cds');
+const { parseEntry, valuate, formatValue } = require('./lib/valuation');
+
+// POItems field name -> remote A_InspectionLot property name
+const POITEM_TO_LOT = {
+  purchaseOrder: 'PurchasingDocument',
+  poItem: 'PurchasingDocumentItem',
+  material: 'Material',
+  plant: 'Plant',
+  supplier: 'Supplier'
+};
+
+// Rewrite the field names in a CQN where-clause so it can run against the lots
+function mapWhere(x) {
+  if (Array.isArray(x)) return x.map(mapWhere);
+  if (x && typeof x === 'object') {
+    if (x.ref) return { ...x, ref: x.ref.map(r => POITEM_TO_LOT[r] || r) };
+    const out = {};
+    for (const [k, v] of Object.entries(x)) out[k] = mapWhere(v);
+    return out;
+  }
+  return x;
+}
+
+// The user's suppliers (user attribute "supplier" can be one value or a list)
+function suppliersOf(req) {
+  return [].concat(req.user?.attr?.supplier ?? []).map(String).filter(Boolean);
+}
+
+// Same, but rejects a user who has no supplier at all
+function userSuppliers(req) {
+  const suppliers = suppliersOf(req);
+  if (!suppliers.length) req.reject(403, 'No supplier is assigned to your user.');
+  return suppliers;
+}
+
+// ID of the entity addressed by the request (create payload or key in the URL)
+function keyOf(req) {
+  const p = req.params?.at(-1);
+  return req.data?.ID ?? (p && typeof p === 'object' ? p.ID : p);
+}
+
+// ----------------------------------------------------------------------
+// S/4 touch points. When the real APIs come, only these functions change.
+// ----------------------------------------------------------------------
+
+// Finds the inspection lot of a PO item, limited to the user's suppliers.
+// POC: only finds an existing lot (the newest one if there are several).
+// Later: create the lot in S/4 here when none exists.
+async function findOrCreateLot(s4, { purchaseOrder, poItem, suppliers }) {
+  const { A_InspectionLot } = s4.entities;
+  const lots = await s4.run(
+    SELECT.from(A_InspectionLot)
+      .columns('InspectionLot', 'Material', 'Plant', 'Supplier', 'InspectionLotText', 'InspLotCreatedOnLocalDate')
+      .where({
+        PurchasingDocument: purchaseOrder,
+        PurchasingDocumentItem: poItem,
+        Supplier: { in: suppliers }
+      })
+  );
+  if (!lots.length) return null;
+
+  lots.sort((a, b) =>
+    String(b.InspLotCreatedOnLocalDate).localeCompare(String(a.InspLotCreatedOnLocalDate))
+  );
+  const lot = lots[0];
+
+  return {
+    inspectionLot: lot.InspectionLot,
+    material: lot.Material,
+    materialDescription: lot.InspectionLotText,
+    // POC placeholders: the mock lot has no revision, supplier name or city
+    materialRevision: '00',
+    plant: lot.Plant,
+    city: null,
+    supplier: lot.Supplier,
+    supplierName: `Supplier ${lot.Supplier}`
+  };
+}
+
+// Reads the characteristics of a lot and returns them in the shape of CertificateResults
+async function readCharacteristics(s4, inspectionLot) {
+  const { A_InspectionCharacteristic } = s4.entities;
+  const rows = await s4.run(
+    SELECT.from(A_InspectionCharacteristic)
+      .columns(
+        'InspPlanOperationInternalID',
+        'InspectionCharacteristic',
+        'InspectionSpecificationText',
+        'InspSpecIsQuantitative',
+        'InspectionSpecificationUnit',
+        'InspSpecLowerLimit',
+        'InspSpecUpperLimit'
+      )
+      .where({ InspectionLot: inspectionLot })
+  );
+  rows.sort((a, b) =>
+    (a.InspPlanOperationInternalID + a.InspectionCharacteristic).localeCompare(
+      b.InspPlanOperationInternalID + b.InspectionCharacteristic
+    )
+  );
+  return rows.map(c => {
+    const quantitative = !!c.InspSpecIsQuantitative;
+    return {
+      operation: c.InspPlanOperationInternalID,
+      characteristic: c.InspectionCharacteristic,
+      featureName: c.InspectionSpecificationText,
+      type: quantitative ? 'Quantitative' : 'Qualitative',
+      lowerLimit: quantitative ? (c.InspSpecLowerLimit ?? null) : null,
+      upperLimit: quantitative ? (c.InspSpecUpperLimit ?? null) : null,
+      uom: c.InspectionSpecificationUnit || null
+    };
+  });
+}
+
+module.exports = class VendorService extends cds.ApplicationService {
+  async init() {
+    // Connect to the remote S/4 service (mocked by cds watch until credentials are set)
+    const s4 = await cds.connect.to('API_INSPECTIONLOT_SRV');
+    const { A_InspectionLot } = s4.entities;
+    const { Certificates: DbCertificates, CertificateResults: DbResults } = cds.entities('vqc');
+
+    // ------------------------------------------------------------------
+    // Security helpers
+    // ------------------------------------------------------------------
+
+    // Reject if the certificate belongs to another supplier,
+    // and (for changes) if it is already Completed.
+    // Use this at the start of every action on a certificate.
+    const checkCertificate = (req, cert, { change = true } = {}) => {
+      if (!cert) return; // not found: CAP answers 404 on its own
+      if (!suppliersOf(req).includes(String(cert.supplier))) {
+        req.reject(403, 'You are not allowed to access certificates of this supplier.');
+      }
+      if (change && cert.status === 'Completed') {
+        req.reject(409, 'A completed certificate cannot be changed.');
+      }
+    };
+
+    const loadCertificate = id =>
+      SELECT.one.from(DbCertificates).columns('ID', 'supplier', 'status').where({ ID: id });
+
+    // For future actions: await this.assertCertificateAccess(req, id)
+    this.assertCertificateAccess = async (req, id, opts) =>
+      checkCertificate(req, await loadCertificate(id), opts);
+
+    // ------------------------------------------------------------------
+    // Remote entities: InspectionLots, POItems
+    // ------------------------------------------------------------------
+
+    // POItems: require at least one filter from the user.
+    // Registered BEFORE the supplier filter below, which would otherwise
+    // make every request look filtered.
+    this.before('READ', 'POItems', req => {
+      const sel = req.query.SELECT;
+      const keyWhere = Array.isArray(sel.from?.ref) ? sel.from.ref[0]?.where : null;
+      if (!sel.where?.length && !keyWhere?.length) {
+        return req.reject(
+          400,
+          'Please enter at least one filter (purchase order, PO item, material, plant or supplier) to load PO items.'
+        );
+      }
+    });
+
+    // THE security line: restrict every remote read to the user's suppliers.
+    // @restrict where is not pushed to S/4, so we add "Supplier in (...)" ourselves.
+    this.before('READ', ['InspectionLots', 'POItems'], req => {
+      const suppliers = userSuppliers(req);
+      const field = req.target.name.endsWith('.POItems') ? 'supplier' : 'Supplier';
+      const sel = req.query.SELECT;
+      const inSuppliers = [{ ref: [field] }, 'in', { list: suppliers.map(val => ({ val })) }];
+      // Wrap the user's own filter so that "a or b" cannot escape our condition
+      sel.where = sel.where?.length ? [{ xpr: sel.where }, 'and', ...inSuppliers] : inSuppliers;
+    });
+
+    // Delegate READ of InspectionLots to S/4
+    this.on('READ', 'InspectionLots', req => s4.run(req.query));
+
+    // POItems: distinct PO / item / material / plant / supplier, built from the lots
+    this.on('READ', 'POItems', async req => {
+      const sel = req.query.SELECT;
+
+      // Filters can come from $filter (incl. the supplier filter) or from a read by key
+      const where = [];
+      if (sel.where?.length) where.push(...sel.where);
+      const keyWhere = Array.isArray(sel.from?.ref) ? sel.from.ref[0]?.where : null;
+      if (keyWhere?.length) {
+        if (where.length) where.push('and');
+        where.push(...keyWhere);
+      }
+
+      // Read the lots from S/4 with the translated filter
+      const lots = await s4.run(
+        SELECT.from(A_InspectionLot)
+          .columns('PurchasingDocument', 'PurchasingDocumentItem', 'Material', 'Plant', 'Supplier')
+          .where(mapWhere(where))
+      );
+
+      // Build the distinct list (lots without a purchase order are not PO items)
+      const seen = new Map();
+      for (const l of lots) {
+        if (!l.PurchasingDocument) continue;
+        const key = [l.PurchasingDocument, l.PurchasingDocumentItem, l.Material, l.Plant, l.Supplier].join('|');
+        if (!seen.has(key)) {
+          seen.set(key, {
+            purchaseOrder: l.PurchasingDocument,
+            poItem: l.PurchasingDocumentItem,
+            material: l.Material,
+            plant: l.Plant,
+            supplier: l.Supplier
+          });
+        }
+      }
+      const rows = [...seen.values()].sort((a, b) =>
+        (a.purchaseOrder + a.poItem).localeCompare(b.purchaseOrder + b.poItem)
+      );
+
+      // Honour $top / $skip
+      const top = sel.limit?.rows?.val;
+      const skip = sel.limit?.offset?.val || 0;
+      const page = top != null ? rows.slice(skip, skip + top) : rows.slice(skip);
+
+      // Support $count
+      if (sel.count) page.$count = rows.length;
+      return page;
+    });
+
+    // ------------------------------------------------------------------
+    // Local entities: Certificates, CertificateResults
+    // (@restrict covers reads; these checks cover writes)
+    // ------------------------------------------------------------------
+
+    // Create: the certificate must be for one of the user's suppliers
+    this.before('CREATE', 'Certificates', req => {
+      if (!suppliersOf(req).includes(String(req.data.supplier))) {
+        req.reject(403, 'You can only create certificates for your own supplier.');
+      }
+    });
+
+    // Update / delete: own supplier only, and never a Completed certificate
+    this.before(['UPDATE', 'DELETE'], 'Certificates', async req => {
+      checkCertificate(req, await loadCertificate(keyOf(req)));
+      // The supplier of a certificate cannot be changed to a foreign one
+      if (req.data.supplier !== undefined && !suppliersOf(req).includes(String(req.data.supplier))) {
+        req.reject(403, 'You can only use your own supplier.');
+      }
+    });
+
+    // Results: same rules, checked on the parent certificate
+    this.before(['CREATE', 'UPDATE', 'DELETE'], 'CertificateResults', async req => {
+      const ids = new Set();
+      if (req.data.certificate_ID) ids.add(req.data.certificate_ID);
+      if (req.event !== 'CREATE') {
+        const row = await SELECT.one.from(DbResults).columns('certificate_ID').where({ ID: keyOf(req) });
+        if (row?.certificate_ID) ids.add(row.certificate_ID);
+      }
+      for (const id of ids) checkCertificate(req, await loadCertificate(id));
+    });
+
+    // ------------------------------------------------------------------
+    // Action: createCertificate
+    // ------------------------------------------------------------------
+    this.on('createCertificate', async req => {
+      const suppliers = userSuppliers(req);
+
+      // 1. Validate the input
+      const purchaseOrder = String(req.data.purchaseOrder ?? '').trim();
+      const poItem = String(req.data.poItem ?? '').trim();
+      const supplierBatch = String(req.data.supplierBatch ?? '').trim();
+      const { mfgDate, expiryDate, revisionConfirmed } = req.data;
+      const today = new Date().toISOString().slice(0, 10);
+
+      const errors = [];
+      if (!purchaseOrder) errors.push('Purchase order is required.');
+      else if (purchaseOrder.length > 10) errors.push('Purchase order can have at most 10 characters.');
+      if (!poItem) errors.push('PO item is required.');
+      else if (poItem.length > 5) errors.push('PO item can have at most 5 characters.');
+      if (!supplierBatch) errors.push('Supplier batch is required.');
+      else if (supplierBatch.length > 15) errors.push('Supplier batch can have at most 15 characters.');
+      if (!mfgDate) errors.push('Manufacturing date is required.');
+      else if (mfgDate > today) errors.push('Manufacturing date cannot be in the future.');
+      if (!expiryDate) errors.push('Expiry date is required.');
+      else if (mfgDate && expiryDate <= mfgDate) errors.push('Expiry date must be after the manufacturing date.');
+      if (revisionConfirmed !== true) errors.push('The material revision must be confirmed.');
+      if (errors.length) return req.reject(400, errors.join(' '));
+
+      // 2. Find the lot (only lots of the user's suppliers are visible)
+      const lot = await findOrCreateLot(s4, { purchaseOrder, poItem, suppliers });
+      if (!lot) {
+        return req.reject(404, `No inspection lot found for purchase order ${purchaseOrder}, item ${poItem}.`);
+      }
+
+      // 3. Duplicate check (across all suppliers, so we read the database directly)
+      const duplicate = await SELECT.one.from(DbCertificates).columns('ID').where({
+        material: lot.material,
+        materialRevision: lot.materialRevision,
+        supplierBatch
+      });
+      if (duplicate) {
+        return req.reject(409, 'A certificate for this material, revision and supplier batch already exists.');
+      }
+
+      // 4. Copy the characteristics of the lot into results
+      const characteristics = await readCharacteristics(s4, lot.inspectionLot);
+      if (!characteristics.length) {
+        return req.reject(422, `Inspection lot ${lot.inspectionLot} has no characteristics to certify.`);
+      }
+
+      // 5. Create the certificate with its results, status Created
+      const ID = cds.utils.uuid();
+      await INSERT.into(DbCertificates).entries({
+        ID,
+        purchaseOrder,
+        poItem,
+        material: lot.material,
+        materialDescription: lot.materialDescription,
+        materialRevision: lot.materialRevision,
+        plant: lot.plant,
+        city: lot.city,
+        supplier: lot.supplier,
+        supplierName: lot.supplierName,
+        supplierBatch,
+        mfgDate,
+        expiryDate,
+        inspectionLot: lot.inspectionLot,
+        status: 'Created',
+        revisionConfirmed: true,
+        results: characteristics.map(c => ({ ID: cds.utils.uuid(), ...c }))
+      });
+
+      return ID;
+    });
+
+
+    // ------------------------------------------------------------------
+    // Bound action: Certificates.saveDraft(results)
+    // Saves the values, computes the valuation, status Created -> InProgress
+    // ------------------------------------------------------------------
+    this.on('saveDraft', 'Certificates', async req => {
+      userSuppliers(req);
+      const id = keyOf(req);
+      const cert = await loadCertificate(id);
+      if (!cert) return req.reject(404, 'Certificate not found.');
+      checkCertificate(req, cert); // own supplier, and not Completed
+
+      const input = req.data.results;
+      if (!Array.isArray(input) || !input.length) return req.reject(400, 'No results to save.');
+
+      const rows = await SELECT.from(DbResults).where({ certificate_ID: id });
+      const byId = new Map(rows.map(r => [r.ID, r]));
+      const seen = new Set();
+      const errors = [];
+      const updates = [];
+
+      for (const item of input) {
+        const row = item.ID && byId.get(item.ID);
+        if (!row) {
+          errors.push(`Result ${item.ID ?? '(no ID)'} does not belong to this certificate.`);
+          continue;
+        }
+        const label = `${row.characteristic} ${row.featureName ?? ''}`.trim();
+        if (seen.has(item.ID)) {
+          errors.push(`${label}: only one value per characteristic is allowed.`);
+          continue;
+        }
+        seen.add(item.ID);
+
+        const set = {};
+        if (row.type === 'Quantitative') {
+          const value = parseEntry(item.actualResult);
+          if (Number.isNaN(value)) {
+            errors.push(`${label}: "${item.actualResult}" is not a number.`);
+            continue;
+          }
+          if (value === null) {
+            set.actualResult = null;
+            set.valuation = null;
+          } else {
+            // Rule 4.4 no. 4: round to the decimals of the limits, then compare
+            const { rounded, decimals, valuation } = valuate(value, row.lowerLimit, row.upperLimit);
+            set.actualResult = decimals === null ? String(rounded) : formatValue(rounded, decimals);
+            set.valuation = valuation;
+          }
+        } else {
+          set.actualResult = String(item.actualResult ?? '').trim() || null;
+          if (item.valuation != null && !['Pass', 'Fail'].includes(item.valuation)) {
+            errors.push(`${label}: valuation must be Pass or Fail.`);
+            continue;
+          }
+          set.valuation = item.valuation ?? null;
+        }
+
+        if (item.additionalInfo !== undefined) {
+          const info = String(item.additionalInfo ?? '').trim();
+          if (info.length > 255) {
+            errors.push(`${label}: additional info can have at most 255 characters.`);
+            continue;
+          }
+          set.additionalInfo = info || null;
+        }
+        updates.push({ ID: item.ID, set });
+      }
+      if (errors.length) return req.reject(400, errors.join(' '));
+
+      for (const u of updates) await UPDATE(DbResults).set(u.set).where({ ID: u.ID });
+      if (cert.status === 'Created') {
+        await UPDATE(DbCertificates).set({ status: 'InProgress' }).where({ ID: id });
+      }
+    });
+
+    await super.init();
+  }
+};
