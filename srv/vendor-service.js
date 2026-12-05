@@ -4,14 +4,32 @@ const { buildCertificatePdf } = require('./lib/certificate-pdf');
 
 const log = cds.log('vendor');
 
-// POItems field name -> remote A_InspectionLot property name
+// POItems field name -> remote A_InspectionLot property name.
+// Fields without an entry here (supplierName, city) cannot be filtered.
 const POITEM_TO_LOT = {
   purchaseOrder: 'PurchasingDocument',
   poItem: 'PurchasingDocumentItem',
   material: 'Material',
+  materialDescription: 'InspectionLotText',
+  materialRevision: 'MaterialRevisionLevel',
   plant: 'Plant',
-  supplier: 'Supplier'
+  supplier: 'Supplier',
+  poDate: 'InspLotCreatedOnLocalDate'
 };
+const LOT_COLUMNS = [...Object.values(POITEM_TO_LOT), 'InspectionLot'];
+
+// Spec 4.1: at least one of these filters is mandatory for the PO item list
+const REQUIRED_POITEM_FILTERS = ['purchaseOrder', 'material', 'poDate'];
+
+// All field names a CQN expression refers to
+function refsOf(x, out = new Set()) {
+  if (Array.isArray(x)) x.forEach(e => refsOf(e, out));
+  else if (x && typeof x === 'object') {
+    if (x.ref) out.add(x.ref.at(-1));
+    Object.values(x).forEach(v => refsOf(v, out));
+  }
+  return out;
+}
 
 // Rewrite the field names in a CQN where-clause so it can run against the lots
 function mapWhere(x) {
@@ -24,6 +42,29 @@ function mapWhere(x) {
   }
   return x;
 }
+
+// One inspection lot -> the PO line it belongs to. Used for the PO item list,
+// the pre-filled dialog and the new certificate, so all three show the same data.
+// POC placeholders: the lot API has no supplier name or city (stretch goal 3:
+// read them from the business partner and plant APIs).
+function poLineOf(lot) {
+  return {
+    purchaseOrder: lot.PurchasingDocument,
+    poItem: lot.PurchasingDocumentItem,
+    supplier: lot.Supplier,
+    supplierName: `Supplier ${lot.Supplier}`,
+    material: lot.Material,
+    materialDescription: lot.InspectionLotText,
+    materialRevision: lot.MaterialRevisionLevel || '00',
+    plant: lot.Plant,
+    city: null,
+    poDate: lot.InspLotCreatedOnLocalDate
+  };
+}
+
+// Newest first, so that the newest lot of a PO line wins
+const newestFirst = (a, b) =>
+  String(b.InspLotCreatedOnLocalDate).localeCompare(String(a.InspLotCreatedOnLocalDate));
 
 // The user's suppliers (user attribute "supplier" can be one value or a list)
 function suppliersOf(req) {
@@ -54,7 +95,7 @@ async function findOrCreateLot(s4, { purchaseOrder, poItem, suppliers }) {
   const { A_InspectionLot } = s4.entities;
   const lots = await s4.run(
     SELECT.from(A_InspectionLot)
-      .columns('InspectionLot', 'Material', 'Plant', 'Supplier', 'InspectionLotText', 'InspLotCreatedOnLocalDate')
+      .columns(...LOT_COLUMNS)
       .where({
         PurchasingDocument: purchaseOrder,
         PurchasingDocumentItem: poItem,
@@ -63,22 +104,8 @@ async function findOrCreateLot(s4, { purchaseOrder, poItem, suppliers }) {
   );
   if (!lots.length) return null;
 
-  lots.sort((a, b) =>
-    String(b.InspLotCreatedOnLocalDate).localeCompare(String(a.InspLotCreatedOnLocalDate))
-  );
-  const lot = lots[0];
-
-  return {
-    inspectionLot: lot.InspectionLot,
-    material: lot.Material,
-    materialDescription: lot.InspectionLotText,
-    // POC placeholders: the mock lot has no revision, supplier name or city
-    materialRevision: '00',
-    plant: lot.Plant,
-    city: null,
-    supplier: lot.Supplier,
-    supplierName: `Supplier ${lot.Supplier}`
-  };
+  const lot = lots.sort(newestFirst)[0];
+  return { inspectionLot: lot.InspectionLot, ...poLineOf(lot) };
 }
 
 // Reads the characteristics of a lot and returns them in the shape of CertificateResults
@@ -176,17 +203,22 @@ module.exports = class VendorService extends cds.ApplicationService {
     // Remote entities: InspectionLots, POItems
     // ------------------------------------------------------------------
 
-    // POItems: require at least one filter from the user.
+    // POItems: spec 4.1 - at least one of purchase order, material or PO date.
+    // A read by key (one PO line) is always fine.
     // Registered BEFORE the supplier filter below, which would otherwise
     // make every request look filtered.
     this.before('READ', 'POItems', req => {
       const sel = req.query.SELECT;
       const keyWhere = Array.isArray(sel.from?.ref) ? sel.from.ref[0]?.where : null;
-      if (!sel.where?.length && !keyWhere?.length) {
-        return req.reject(
-          400,
-          'Please enter at least one filter (purchase order, PO item, material, plant or supplier) to load PO items.'
-        );
+      if (keyWhere?.length) return;
+
+      const used = refsOf(sel.where);
+      const unsupported = [...used].filter(f => !POITEM_TO_LOT[f]);
+      if (unsupported.length) {
+        return req.reject(400, `Filtering PO items by ${unsupported.join(', ')} is not supported.`);
+      }
+      if (!REQUIRED_POITEM_FILTERS.some(f => used.has(f))) {
+        return req.reject(400, 'Please enter a purchase order, a material or a PO date to load PO items.');
       }
     });
 
@@ -219,25 +251,15 @@ module.exports = class VendorService extends cds.ApplicationService {
 
       // Read the lots from S/4 with the translated filter
       const lots = await s4.run(
-        SELECT.from(A_InspectionLot)
-          .columns('PurchasingDocument', 'PurchasingDocumentItem', 'Material', 'Plant', 'Supplier')
-          .where(mapWhere(where))
+        SELECT.from(A_InspectionLot).columns(...LOT_COLUMNS).where(mapWhere(where))
       );
 
-      // Build the distinct list (lots without a purchase order are not PO items)
+      // One row per PO line, from its newest lot (lots without a PO are not PO items)
       const seen = new Map();
-      for (const l of lots) {
+      for (const l of lots.sort(newestFirst)) {
         if (!l.PurchasingDocument) continue;
-        const key = [l.PurchasingDocument, l.PurchasingDocumentItem, l.Material, l.Plant, l.Supplier].join('|');
-        if (!seen.has(key)) {
-          seen.set(key, {
-            purchaseOrder: l.PurchasingDocument,
-            poItem: l.PurchasingDocumentItem,
-            material: l.Material,
-            plant: l.Plant,
-            supplier: l.Supplier
-          });
-        }
+        const key = `${l.PurchasingDocument}|${l.PurchasingDocumentItem}`;
+        if (!seen.has(key)) seen.set(key, poLineOf(l));
       }
       const rows = [...seen.values()].sort((a, b) =>
         (a.purchaseOrder + a.poItem).localeCompare(b.purchaseOrder + b.poItem)
@@ -288,29 +310,38 @@ module.exports = class VendorService extends cds.ApplicationService {
     // ------------------------------------------------------------------
     // Action: createCertificate
     // ------------------------------------------------------------------
-    this.on('createCertificate', async req => {
+    // Bound to POItems: the PO line comes from the URL, e.g.
+    // POST /POItems(purchaseOrder='4500000101',poItem='00010')/VendorService.createCertificate
+    this.on('createCertificate', 'POItems', async req => {
       const suppliers = userSuppliers(req);
+      const key = req.params?.at(-1) ?? {};
 
       // 1. Validate the input
-      const purchaseOrder = String(req.data.purchaseOrder ?? '').trim();
-      const poItem = String(req.data.poItem ?? '').trim();
+      const purchaseOrder = String(key.purchaseOrder ?? '').trim();
+      const poItem = String(key.poItem ?? '').trim();
       const supplierBatch = String(req.data.supplierBatch ?? '').trim();
       const { mfgDate, expiryDate, revisionConfirmed } = req.data;
       const today = new Date().toISOString().slice(0, 10);
 
+      // Each message names its dialog field (target), so the UI can highlight it
       const errors = [];
-      if (!purchaseOrder) errors.push('Purchase order is required.');
-      else if (purchaseOrder.length > 10) errors.push('Purchase order can have at most 10 characters.');
-      if (!poItem) errors.push('PO item is required.');
-      else if (poItem.length > 5) errors.push('PO item can have at most 5 characters.');
-      if (!supplierBatch) errors.push('Supplier batch is required.');
-      else if (supplierBatch.length > 15) errors.push('Supplier batch can have at most 15 characters.');
-      if (!mfgDate) errors.push('Manufacturing date is required.');
-      else if (mfgDate > today) errors.push('Manufacturing date cannot be in the future.');
-      if (!expiryDate) errors.push('Expiry date is required.');
-      else if (mfgDate && expiryDate <= mfgDate) errors.push('Expiry date must be after the manufacturing date.');
-      if (revisionConfirmed !== true) errors.push('The material revision must be confirmed.');
-      if (errors.length) return req.reject(400, errors.join(' '));
+      const fail = (message, target) => errors.push({ message, target });
+      if (!purchaseOrder) fail('Purchase order is required.', 'purchaseOrder');
+      else if (purchaseOrder.length > 10) fail('Purchase order can have at most 10 characters.', 'purchaseOrder');
+      if (!poItem) fail('PO item is required.', 'poItem');
+      else if (poItem.length > 5) fail('PO item can have at most 5 characters.', 'poItem');
+      if (!supplierBatch) fail('Supplier batch is required.', 'supplierBatch');
+      else if (supplierBatch.length > 15) fail('Supplier batch can have at most 15 characters.', 'supplierBatch');
+      if (!mfgDate) fail('Manufacturing date is required.', 'mfgDate');
+      else if (mfgDate > today) fail('Manufacturing date cannot be in the future.', 'mfgDate');
+      if (!expiryDate) fail('Expiry date is required.', 'expiryDate');
+      else if (mfgDate && expiryDate <= mfgDate) fail('Expiry date must be after the manufacturing date.', 'expiryDate');
+      if (revisionConfirmed !== true) fail('The material revision must be confirmed.', 'revisionConfirmed');
+      if (errors.length === 1) return req.reject({ status: 400, ...errors[0] });
+      if (errors.length) {
+        for (const e of errors) req.error({ status: 400, ...e });
+        return;
+      }
 
       // 2. Find the lot (only lots of the user's suppliers are visible)
       const lot = await findOrCreateLot(s4, { purchaseOrder, poItem, suppliers });

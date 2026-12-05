@@ -51,3 +51,33 @@ Notes
 - Acknowledge is enabled only when every characteristic has a result; the server checks this again.
 - `index.html` loads SAPUI5 1.136 (LTS) from ui5.sap.com.
 - Phase 7: change the `mainService` URI in `manifest.json` to the relative `odata/v4/vendor/` for the managed approuter.
+
+## Phase 5 - App 1: Create Certificate
+
+Run `npm run watch-createcertificate` (or open
+<http://localhost:4004/createcertificate/webapp/index.html>). Log in as `vendor1` / `vendor1`,
+filter by purchase order (e.g. `4500000101`), material or PO date, choose **Go**, select a line,
+then **Create Certificate**.
+
+File | What it does
+---------|----------
+`app/createcertificate/annotations.cds` | List Report on `POItems`: filter bar, columns, action labels
+`app/createcertificate/webapp/manifest.json` | List Report (single selection, no initial load), toolbar action, inbound `Certificate-create`, outbound `CertificateDisplay`
+`.../ext/CreateCertificateAction.js` | Opens the dialog, runs `createCertificate` via `editFlow.invokeAction`, navigates to app 2
+`.../ext/CreateCertificateDialog.fragment.xml` | The dialog: PO / item / material read-only, batch (max 15), dates, revision checkbox
+`app/certificatelist/webapp/manifest.json` | Inbound `Certificate-display` (parameter `ID`): FE opens Result Recording of that certificate
+
+Notes
+- `createCertificate` is now bound to the PO line:
+  `POST /POItems(purchaseOrder='…',poItem='…')/VendorService.createCertificate`.
+  The PO line comes from the URL; material data comes from the inspection lot, never from the client.
+- POItems needs a purchase order, material or PO date filter (spec 4.1); otherwise 400.
+- Validation errors name their field (`target`), e.g. `revisionConfirmed`.
+- The toolbar button is a manifest action with a dialog of its own instead of `UI.DataFieldForAction`:
+  FE's standard dialog shows a Boolean as a Yes/No dropdown (the spec wants a checkbox), and FE gives
+  no extension hook the action result, so the new certificate ID would be unknown.
+- In a launchpad the app navigates by intent (`Certificate-display?ID=…`). Opened stand-alone it opens
+  `certificatelist/webapp/index.html#/Certificates(<ID>)` directly (local development only).
+- Mock lots now carry `MaterialRevisionLevel`; the certificate takes its revision from the lot.
+- PO date, supplier name and city are POC placeholders (lot date, "Supplier <ID>", empty) until the
+  purchase order / business partner APIs are added (stretch goals 2 and 3).

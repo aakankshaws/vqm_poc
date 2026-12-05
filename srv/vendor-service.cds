@@ -36,24 +36,46 @@ service VendorService {
         Supplier,
         BatchBySupplier,
         PurchasingDocument,
-        PurchasingDocumentItem
+        PurchasingDocumentItem,
+        MaterialRevisionLevel
   };
 
-  // Read-only list for tile 1.
-  // For the POC, built from InspectionLots (distinct PO / item / material / plant / supplier)
+  // Read-only list for tile 1 (one row per PO line).
+  // For the POC it is built from InspectionLots in vendor-service.js; it has no
+  // table of its own. Later it can come from API_PURCHASEORDER_PROCESS_SRV.
   @readonly
-  entity POItems as select from InspectionLots {
-    key PurchasingDocument     as purchaseOrder,
-    key PurchasingDocumentItem as poItem,
-    key Material               as material,
-    key Plant                  as plant,
-    key Supplier               as supplier
-  } group by
-    PurchasingDocument,
-    PurchasingDocumentItem,
-    Material,
-    Plant,
-    Supplier;
+  @cds.persistence.skip
+  entity POItems {
+    key purchaseOrder       : String(10);
+    key poItem              : String(5);
+        supplier            : String(10);
+        supplierName        : String(80);
+        material            : String(40);
+        materialDescription : String(80);
+        materialRevision    : String(2);
+        plant               : String(4);
+        city                : String(40);
+        poDate              : Date;   // POC: creation date of the inspection lot
+  } actions {
+    // Validates the input, checks duplicates, finds the inspection lot of this
+    // PO line and copies its characteristics into CertificateResults.
+    // Status Created. Returns the ID of the new certificate.
+    //
+    // purchaseOrder ... materialRevision are shown read-only in the dialog
+    // (pre-filled from the selected row). The server ignores them: it takes
+    // the PO line from the URL and the material data from the lot.
+    action createCertificate(
+      purchaseOrder       : String(10),
+      poItem              : String(5),
+      material            : String(40),
+      materialDescription : String(80),
+      supplierBatch       : String(15),
+      mfgDate             : Date,
+      expiryDate          : Date,
+      materialRevision    : String(2),
+      revisionConfirmed   : Boolean
+    ) returns UUID;
+  };
 
   // Local entities, no drafts: status is handled by our own logic.
   // $user.supplier is multi-valued: CAP turns it into "supplier in (...)".
@@ -93,15 +115,4 @@ service VendorService {
   // Status texts (Created / In Progress / Completed) for the UI
   @readonly
   entity CertificateStatus as projection on DbCertificateStatus;
-
-  // Validates the input, checks duplicates, finds the inspection lot and copies
-  // its characteristics into CertificateResults. Status Created. Returns the ID.
-  action createCertificate(
-    purchaseOrder     : String(10),
-    poItem            : String(5),
-    supplierBatch     : String(15),
-    mfgDate           : Date,
-    expiryDate        : Date,
-    revisionConfirmed : Boolean
-  ) returns UUID;
 }
