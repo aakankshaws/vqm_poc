@@ -42,6 +42,16 @@ entity Certificates : cuid, managed {
 
   results             : Composition of many CertificateResults
                           on results.certificate = $self;
+
+  // Display text of the status (no extra column, joined on read)
+  statusInfo          : Association to CertificateStatus
+                          on statusInfo.code = status;
+}
+
+// Code list for the status: texts for the UI and the value help of the filter
+entity CertificateStatus {
+  key code : String(20);
+      name : String(40);
 }
 
 entity CertificateResults : cuid {

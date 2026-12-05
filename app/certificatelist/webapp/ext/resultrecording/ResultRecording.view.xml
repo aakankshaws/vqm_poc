@@ -1,0 +1,209 @@
+<mvc:View
+  xmlns:mvc="sap.ui.core.mvc"
+  xmlns:core="sap.ui.core"
+  xmlns="sap.m"
+  xmlns:f="sap.f"
+  xmlns:form="sap.ui.layout.form"
+  controllerName="vqmpoc.certificatelist.ext.resultrecording.ResultRecording"
+  height="100%">
+
+  <!-- Result Recording (section 4.3). The data lives in the JSON model "rr":
+       the vendor edits a local copy and only the actions write to the server. -->
+  <f:DynamicPage id="rrPage" busy="{rr>/busy}" busyIndicatorDelay="0" showFooter="true" toggleHeaderOnTitleClick="false">
+
+    <f:title>
+      <f:DynamicPageTitle>
+        <f:heading>
+          <Title text="{i18n>rrInspectionLot} {rr>/cert/inspectionLot}" wrapping="true"/>
+        </f:heading>
+        <f:expandedContent>
+          <Text text="{rr>/cert/material} - {rr>/cert/materialDescription}"/>
+        </f:expandedContent>
+        <f:snappedContent>
+          <Text text="{rr>/cert/material} - {rr>/cert/materialDescription}"/>
+        </f:snappedContent>
+        <f:content>
+          <ObjectStatus
+            id="rrStatus"
+            text="{path: 'rr>/cert/status', formatter: '.fmt.statusText'}"
+            state="{path: 'rr>/cert/status', formatter: '.fmt.statusState'}"
+            inverted="true"/>
+        </f:content>
+      </f:DynamicPageTitle>
+    </f:title>
+
+    <f:header>
+      <f:DynamicPageHeader pinnable="false">
+        <VBox>
+          <MessageStrip
+            text="{i18n>rrCompletedInfo}"
+            type="Success"
+            showIcon="true"
+            visible="{= ${rr>/cert/status} === 'Completed' }"
+            class="sapUiSmallMarginBottom"/>
+          <form:SimpleForm
+            id="rrHeaderForm"
+            editable="false"
+            layout="ColumnLayout"
+            columnsM="2"
+            columnsL="3"
+            columnsXL="3">
+            <form:content>
+              <core:Title text=""/>
+              <Label text="{i18n>rrInspectionLot}"/>
+              <Text text="{rr>/cert/inspectionLot}"/>
+              <Label text="{i18n>rrCreatedOn}"/>
+              <Text text="{path: 'rr>/cert/createdAt', formatter: '.fmt.dateTime'}"/>
+              <Label text="{i18n>rrPurchaseOrder}"/>
+              <Text text="{rr>/cert/purchaseOrder} / {rr>/cert/poItem}"/>
+              <Label text="{i18n>rrSupplier}"/>
+              <Text text="{rr>/cert/supplier} - {rr>/cert/supplierName}"/>
+
+              <core:Title text=""/>
+              <Label text="{i18n>rrMaterial}"/>
+              <Text text="{rr>/cert/material} - {rr>/cert/materialDescription}"/>
+              <Label text="{i18n>rrRevision}"/>
+              <Text text="{rr>/cert/materialRevision}"/>
+              <Label text="{i18n>rrPlant}"/>
+              <Text text="{rr>/cert/plant}"/>
+
+              <core:Title text=""/>
+              <Label text="{i18n>rrSupplierBatch}"/>
+              <Text text="{rr>/cert/supplierBatch}"/>
+              <Label text="{i18n>rrMfgDate}"/>
+              <Text text="{path: 'rr>/cert/mfgDate', formatter: '.fmt.date'}"/>
+              <Label text="{i18n>rrExpiryDate}"/>
+              <Text text="{path: 'rr>/cert/expiryDate', formatter: '.fmt.date'}"/>
+              <Label text="{i18n>rrSigned}" visible="{= !!${rr>/cert/signedAt} }"/>
+              <Text
+                visible="{= !!${rr>/cert/signedAt} }"
+                text="{parts: ['rr>/cert/supplierName', 'rr>/cert/signedAt'], formatter: '.fmt.signedText'}"/>
+            </form:content>
+          </form:SimpleForm>
+        </VBox>
+      </f:DynamicPageHeader>
+    </f:header>
+
+    <f:content>
+      <Table
+        id="rrResults"
+        items="{rr>/results}"
+        noDataText="{i18n>rrNoCharacteristics}"
+        growing="false"
+        fixedLayout="false"
+        popinLayout="GridSmall">
+        <headerToolbar>
+          <OverflowToolbar>
+            <Title text="{parts: ['i18n>rrCharacteristics', 'rr>/results/length'], formatter: '.fmt.format'}" level="H2"/>
+          </OverflowToolbar>
+        </headerToolbar>
+        <columns>
+          <Column width="14rem">
+            <Text text="{i18n>rrColFeature}"/>
+          </Column>
+          <Column minScreenWidth="Tablet" demandPopin="true">
+            <Text text="{i18n>rrColOperation}"/>
+          </Column>
+          <Column hAlign="End" minScreenWidth="Tablet" demandPopin="true">
+            <Text text="{i18n>rrColLower}"/>
+          </Column>
+          <Column hAlign="End" minScreenWidth="Tablet" demandPopin="true">
+            <Text text="{i18n>rrColUpper}"/>
+          </Column>
+          <Column minScreenWidth="Tablet" demandPopin="true">
+            <Text text="{i18n>rrColUom}"/>
+          </Column>
+          <Column width="11rem">
+            <Text text="{i18n>rrColActual}"/>
+          </Column>
+          <Column width="8rem">
+            <Text text="{i18n>rrColValuation}"/>
+          </Column>
+          <Column minScreenWidth="Desktop" demandPopin="true">
+            <Text text="{i18n>rrColInfo}"/>
+          </Column>
+        </columns>
+        <items>
+          <ColumnListItem vAlign="Middle">
+            <cells>
+              <ObjectIdentifier title="{rr>featureName}" text="{rr>characteristic}"/>
+              <Text text="{rr>operation}"/>
+              <Text text="{path: 'rr>lowerLimit', formatter: '.fmt.limit'}"/>
+              <Text text="{path: 'rr>upperLimit', formatter: '.fmt.limit'}"/>
+              <Text text="{rr>uom}"/>
+
+              <!-- Actual Result: number input (quantitative) or Pass/Fail (qualitative) -->
+              <VBox renderType="Bare">
+                <Input
+                  visible="{= ${rr>type} === 'Quantitative' }"
+                  value="{rr>actualResult}"
+                  editable="{rr>/editable}"
+                  placeholder="{i18n>rrEnterValue}"
+                  description="{rr>uom}"
+                  fieldWidth="75%"
+                  width="100%"
+                  valueState="{rr>valueState}"
+                  valueStateText="{i18n>rrNotANumber}"
+                  liveChange=".onQuantitativeChange"/>
+                <Select
+                  visible="{= ${rr>type} !== 'Quantitative' }"
+                  selectedKey="{rr>actualResult}"
+                  editable="{rr>/editable}"
+                  forceSelection="false"
+                  width="100%"
+                  change=".onQualitativeChange">
+                  <core:Item key="" text=""/>
+                  <core:Item key="Pass" text="{i18n>rrPass}"/>
+                  <core:Item key="Fail" text="{i18n>rrFail}"/>
+                </Select>
+              </VBox>
+
+              <!-- Valuation: updates live while typing -->
+              <ObjectStatus
+                text="{path: 'rr>valuation', formatter: '.fmt.valuationText'}"
+                icon="{path: 'rr>valuation', formatter: '.fmt.valuationIcon'}"
+                state="{path: 'rr>valuation', formatter: '.fmt.valuationState'}"/>
+
+              <Input
+                value="{rr>additionalInfo}"
+                editable="{rr>/editable}"
+                maxLength="255"
+                liveChange=".onInfoChange"/>
+            </cells>
+          </ColumnListItem>
+        </items>
+      </Table>
+    </f:content>
+
+    <f:footer>
+      <OverflowToolbar>
+        <ToolbarSpacer/>
+        <!-- Editable: Created / In Progress -->
+        <Button
+          id="rrSaveDraft"
+          text="{i18n>rrSaveDraft}"
+          visible="{rr>/editable}"
+          press=".onSaveDraft"/>
+        <Button
+          id="rrCancel"
+          text="{i18n>rrCancel}"
+          visible="{rr>/editable}"
+          press=".onCancel"/>
+        <Button
+          id="rrProceed"
+          type="Emphasized"
+          text="{i18n>rrProceed}"
+          visible="{rr>/editable}"
+          press=".onProceed"/>
+        <!-- Completed -->
+        <Button
+          id="rrDownload"
+          type="Emphasized"
+          icon="sap-icon://pdf-attachment"
+          text="{i18n>rrDownloadPdf}"
+          visible="{= ${rr>/cert/status} === 'Completed' }"
+          press=".onDownloadPdf"/>
+      </OverflowToolbar>
+    </f:footer>
+  </f:DynamicPage>
+</mvc:View>

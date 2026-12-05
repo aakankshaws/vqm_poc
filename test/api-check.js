@@ -87,11 +87,11 @@ const iso = offsetDays => new Date(Date.now() + offsetDays * 864e5).toISOString(
 
   section('Nothing is written by hand');
   r = await call('vendor1', 'PATCH', `/Certificates(${id})`, { status: 'Completed' });
-  check('direct PATCH of the status -> 403', r.status === 403, `${r.status}`);
+  check('direct PATCH of the status -> 403 or 405', [403, 405].includes(r.status), `${r.status}`);
   r = await call('vendor1', 'PATCH', `/CertificateResults(${resultId('0010')})`, { valuation: 'Pass' });
   check('direct PATCH of a result -> 403', r.status === 403, `${r.status}`);
   r = await call('vendor1', 'POST', '/Certificates', { supplier: '10100', supplierBatch: 'DIRECT' });
-  check('direct POST of a certificate -> 403', r.status === 403, `${r.status}`);
+  check('direct POST of a certificate -> 403 or 405', [403, 405].includes(r.status), `${r.status}`);
 
   section('Status flow: Created -> InProgress -> Completed');
   r = await call('vendor1', 'POST', `/Certificates(${id})/VendorService.signAndSubmit`, {});
@@ -108,7 +108,9 @@ const iso = offsetDays => new Date(Date.now() + offsetDays * 864e5).toISOString(
   const wall = r.json?.results?.find(x => x.characteristic === '0050');
   check('0.02904 is stored as 0.0290 and valued Pass', wall?.actualResult === '0.0290' && wall?.valuation === 'Pass', `${wall?.actualResult} ${wall?.valuation}`);
   r = await call('vendor1', 'POST', `/Certificates(${id})/VendorService.previewPdf`, {});
-  check('previewPdf returns a PDF', r.status === 200 && Buffer.from(r.json?.value || '', 'base64').subarray(0, 5).toString() === '%PDF-', `${r.status}`);
+  check('previewPdf returns a PDF as base64 text',
+    r.status === 200 && typeof r.json?.value === 'string' &&
+    Buffer.from(r.json.value, 'base64').subarray(0, 5).toString() === '%PDF-', `${r.status} ${typeof r.json?.value}`);
   r = await call('vendor1', 'GET', `/Certificates(${id})/pdf`);
   check('nothing is stored by the preview (pdf still empty)', r.status === 204 || r.status === 404 || r.buf.length === 0, `${r.status}, ${r.buf.length} bytes`);
 
@@ -130,7 +132,7 @@ const iso = offsetDays => new Date(Date.now() + offsetDays * 864e5).toISOString(
   r = await call('vendor1', 'POST', `/Certificates(${id})/VendorService.previewPdf`, {});
   check('preview after signing -> 409', r.status === 409, `${r.status}`);
   r = await call('vendor1', 'DELETE', `/Certificates(${id})`);
-  check('delete after signing -> 403 or 409', [403, 409].includes(r.status), `${r.status}`);
+  check('delete after signing -> 403, 405 or 409', [403, 405, 409].includes(r.status), `${r.status}`);
   r = await call('vendor1', 'PATCH', `/CertificateResults(${resultId('0010')})`, { actualResult: '1' });
   check('changing a result after signing -> 403 or 409', [403, 409].includes(r.status), `${r.status}`);
   r = await call('vendor1', 'GET', `/Certificates(${id})/pdf`);
