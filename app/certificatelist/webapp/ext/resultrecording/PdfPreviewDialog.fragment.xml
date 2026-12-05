@@ -1,0 +1,40 @@
+<core:FragmentDefinition xmlns="sap.m" xmlns:core="sap.ui.core">
+  <!-- Proceed: PDF preview (nothing stored). Acknowledge signs the certificate. -->
+  <Dialog
+    id="rrPreviewDialog"
+    title="{i18n>rrPreviewTitle}"
+    contentWidth="90%"
+    contentHeight="85%"
+    resizable="true"
+    draggable="true"
+    verticalScrolling="false"
+    afterClose=".onPreviewAfterClose">
+    <content>
+      <VBox height="100%" renderType="Bare">
+        <MessageStrip text="{i18n>rrPreviewInfo}" type="Information" showIcon="true" class="sapUiTinyMargin"/>
+        <MessageStrip
+          text="{rr>/preview/incompleteText}"
+          type="Warning"
+          showIcon="true"
+          visible="{= !!${rr>/preview/incompleteText} }"
+          class="sapUiTinyMargin"/>
+        <core:HTML
+          id="rrPreviewFrame"
+          sanitizeContent="false"
+          preferDOM="false"
+          content="{rr>/preview/html}"/>
+      </VBox>
+    </content>
+    <beginButton>
+      <Button
+        id="rrAcknowledge"
+        type="Emphasized"
+        text="{i18n>rrAcknowledge}"
+        enabled="{= !${rr>/preview/incompleteText} }"
+        press=".onAcknowledge"/>
+    </beginButton>
+    <endButton>
+      <Button id="rrClosePreview" text="{i18n>rrClose}" press=".onClosePreview"/>
+    </endButton>
+  </Dialog>
+</core:FragmentDefinition>

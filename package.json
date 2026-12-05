@@ -4,7 +4,9 @@
   "description": "Welcome to your new CAP project.",
   "main": "index.js",
   "scripts": {
-    "test:api": "node test/api-check.js"
+    "watch-certificatelist": "cds watch --open certificatelist/webapp/index.html?sap-ui-xx-viewCache=false",
+    "test:api": "node test/api-check.js",
+    "test": "jest"
   },
   "keywords": [],
   "author": "",
@@ -53,5 +55,8 @@
   },
   "devDependencies": {
     "jest": "^30.5.2"
-  }
+  },
+  "sapux": [
+    "app/certificatelist"
+  ]
 }

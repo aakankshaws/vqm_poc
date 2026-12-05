@@ -448,7 +448,10 @@ module.exports = class VendorService extends cds.ApplicationService {
       if (cert.status === 'Completed') {
         return req.reject(409, 'This certificate is already signed. Download the signed PDF instead.');
       }
-      return buildCertificatePdf(cert, await loadResults(cert.ID));
+      const pdf = await buildCertificatePdf(cert, await loadResults(cert.ID));
+      // LargeBinary in a JSON response: send base64 text. A Buffer would be
+      // serialized as {"type":"Buffer","data":[...]}, which the UI cannot read.
+      return pdf.toString('base64');
     });
 
     // ------------------------------------------------------------------

@@ -1,5 +1,9 @@
 using { API_INSPECTIONLOT_SRV as external } from './external/API_INSPECTIONLOT_SRV';
-using { vqc.Certificates as DbCertificates, vqc.CertificateResults as DbCertificateResults } from '../db/schema';
+using {
+  vqc.Certificates as DbCertificates,
+  vqc.CertificateResults as DbCertificateResults,
+  vqc.CertificateStatus as DbCertificateStatus
+} from '../db/schema';
 
 @path: 'vendor'
 @requires: 'Vendor'
@@ -60,7 +64,15 @@ service VendorService {
     { grant: 'READ', to: 'Vendor', where: 'supplier = $user.supplier' },
     { grant: ['saveDraft', 'previewPdf', 'signAndSubmit'], to: 'Vendor', where: 'supplier = $user.supplier' }
   ]
-  entity Certificates as projection on DbCertificates actions {
+  entity Certificates as projection on DbCertificates {
+    *,
+    // Colour of the status in the UI: 0 neutral, 2 orange, 3 green
+    case status
+      when 'InProgress' then 2
+      when 'Completed'  then 3
+      else 0
+    end as statusCriticality : Integer
+  } actions {
     // Saves the values, computes the valuation, status Created -> InProgress.
     // One entry per characteristic (rule 4.4 no. 5).
     action saveDraft(results : many ResultInput);
@@ -77,6 +89,10 @@ service VendorService {
     { grant: 'READ', to: 'Vendor', where: 'certificate.supplier = $user.supplier' }
   ]
   entity CertificateResults as projection on DbCertificateResults;
+
+  // Status texts (Created / In Progress / Completed) for the UI
+  @readonly
+  entity CertificateStatus as projection on DbCertificateStatus;
 
   // Validates the input, checks duplicates, finds the inspection lot and copies
   // its characteristics into CertificateResults. Status Created. Returns the ID.
