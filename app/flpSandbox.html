@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en">
+<!--
+  Local launchpad (Phase 6). Served by cds watch:
+    http://localhost:4004/flpSandbox.html   (or: npm run watch-launchpad)
+  Two tiles, like Work Zone later. Both apps navigate by intent:
+    Certificate-create  -> app 1 Create Certificate
+    Certificate-display -> app 2 Certificate List (with ID: Result Recording of that certificate)
+  Only for local development; Work Zone is the launchpad after deployment (section 7.6).
+-->
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Vendor Quality - Launchpad (local)</title>
+
+  <script>
+    window["sap-ushell-config"] = {
+      defaultRenderer: "fiori2",
+      renderers: {
+        fiori2: {
+          componentData: {
+            config: {
+              enableSearch: false,
+              rootIntent: "Shell-home"
+            }
+          }
+        }
+      },
+      // One entry per intent. The sandbox shows each as a tile on the home page.
+      applications: {
+        "Certificate-create": {
+          title: "Create Certificate",
+          description: "For a PO line",
+          icon: "sap-icon://add-document",
+          applicationType: "URL",
+          url: "./createcertificate/webapp",
+          additionalInformation: "SAPUI5.Component=vqmpoc.createcertificate"
+        },
+        "Certificate-display": {
+          title: "Certificate List",
+          description: "Drafts and signed PDFs",
+          icon: "sap-icon://inspection",
+          applicationType: "URL",
+          url: "./certificatelist/webapp",
+          additionalInformation: "SAPUI5.Component=vqmpoc.certificatelist"
+        }
+      }
+    };
+  </script>
+
+  <!-- Same SAPUI5 version as the apps' index.html -->
+  <script src="https://ui5.sap.com/1.136.24/test-resources/sap/ushell/bootstrap/sandbox.js"></script>
+  <script
+    id="sap-ui-bootstrap"
+    src="https://ui5.sap.com/1.136.24/resources/sap-ui-core.js"
+    data-sap-ui-libs="sap.m,sap.ushell,sap.fe.templates"
+    data-sap-ui-theme="sap_horizon"
+    data-sap-ui-compat-version="edge"
+    data-sap-ui-async="true"
+    data-sap-ui-frame-options="allow"
+    data-sap-ui-flex-settings='{"layers": ["CUSTOMER"], "developerMode": false}'
+  ></script>
+  <script>
+    sap.ui.getCore().attachInit(function () {
+      sap.ui.require(["sap/ushell/Container"], async function (Container) {
+        const renderer = await Container.createRendererInternal("fiori2");
+        renderer.placeAt("content");
+      });
+    });
+  </script>
+</head>
+<body class="sapUiBody" id="content"></body>
+</html>
