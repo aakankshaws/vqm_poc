@@ -23,6 +23,25 @@
           "odataVersion": "4.0"
         }
       }
+    },
+    "crossNavigation": {
+      "inbounds": {
+        "Certificate-display": {
+          "semanticObject": "Certificate",
+          "action": "display",
+          "title": "{{flpTitle}}",
+          "subTitle": "{{flpSubtitle}}",
+          "icon": "sap-icon://inspection",
+          "signature": {
+            "parameters": {
+              "ID": {
+                "required": false
+              }
+            },
+            "additionalParameters": "allowed"
+          }
+        }
+      }
     }
   },
   "sap.ui": {

@@ -20,7 +20,7 @@ GET {{host}}/InspectionLots
 Authorization: {{vendor1}}
 
 ### 1.2 POItems with a filter -> 3 rows, all supplier 10100
-GET {{host}}/POItems?$filter=supplier%20eq%20%2710100%27
+GET {{host}}/POItems?$filter=poDate%20ge%202026-01-01%20and%20supplier%20eq%20%2710100%27
 Authorization: {{vendor1}}
 
 ### 1.3 Certificates -> only supplier 10100 (empty until some are created)
@@ -45,7 +45,7 @@ GET {{host}}/InspectionLots
 Authorization: {{vendor2}}
 
 ### 2.2 POItems with a filter -> 3 rows, all supplier 20200
-GET {{host}}/POItems?$filter=supplier%20eq%20%2720200%27
+GET {{host}}/POItems?$filter=poDate%20ge%202026-01-01%20and%20supplier%20eq%20%2720200%27
 Authorization: {{vendor2}}
 
 ### 2.3 Certificates -> only supplier 20200
@@ -69,7 +69,7 @@ Authorization: {{vendor2}}
 GET {{host}}/InspectionLots
 
 ### 3.2 POItems -> 401
-GET {{host}}/POItems?$filter=supplier%20eq%20%2710100%27
+GET {{host}}/POItems?$filter=poDate%20ge%202026-01-01%20and%20supplier%20eq%20%2710100%27
 
 ### 3.3 Certificates -> 401
 GET {{host}}/Certificates
@@ -95,11 +95,11 @@ GET {{host}}/InspectionLots?$filter=Supplier%20eq%20%2720200%27%20or%20Supplier%
 Authorization: {{vendor1}}
 
 ### 4.3 vendor1 asks for supplier 20200 PO items -> empty list
-GET {{host}}/POItems?$filter=supplier%20eq%20%2720200%27
+GET {{host}}/POItems?$filter=poDate%20ge%202026-01-01%20and%20supplier%20eq%20%2720200%27
 Authorization: {{vendor1}}
 
 ### 4.4 vendor1 filters by plant 1020 (a 20200 plant) -> empty list
-GET {{host}}/POItems?$filter=plant%20eq%20%271020%27
+GET {{host}}/POItems?$filter=poDate%20ge%202026-01-01%20and%20plant%20eq%20%271020%27
 Authorization: {{vendor1}}
 
 ### 4.5 vendor2 asks for supplier 10100 lots -> empty list
@@ -110,8 +110,12 @@ Authorization: {{vendor2}}
 GET {{host}}/InspectionLots?$filter=Supplier%20eq%20%2710100%27%20or%20Supplier%20eq%20%2720200%27
 Authorization: {{vendor2}}
 
-### 4.7 POItems without any filter -> 400 "at least one filter"
+### 4.7 POItems without any filter -> 400 "Please enter a purchase order, a material or a PO date"
 GET {{host}}/POItems
+Authorization: {{vendor1}}
+
+### 4.8 POItems filtered only by supplier -> 400 (spec 4.1: PO, material or PO date is mandatory)
+GET {{host}}/POItems?$filter=supplier%20eq%20%2710100%27
 Authorization: {{vendor1}}
 
 
@@ -157,17 +161,15 @@ Authorization: {{vendor1}}
 
 
 #######################################################################
-# 6. createCertificate
+# 6. createCertificate  (bound to the PO line: POItems(purchaseOrder,poItem))
 #######################################################################
 
 ### 6.1 vendor1 creates a certificate for PO 4500000101 / 00010 -> 200, returns the new ID
-POST {{host}}/createCertificate
+POST {{host}}/POItems(purchaseOrder='4500000101',poItem='00010')/VendorService.createCertificate
 Authorization: {{vendor1}}
 Content-Type: application/json
 
 {
-  "purchaseOrder": "4500000101",
-  "poItem": "00010",
   "supplierBatch": "SB-A-0001",
   "mfgDate": "2026-09-01",
   "expiryDate": "2028-09-01",
@@ -175,13 +177,11 @@ Content-Type: application/json
 }
 
 ### 6.2 Same request again -> 409 "Certificate already exists"
-POST {{host}}/createCertificate
+POST {{host}}/POItems(purchaseOrder='4500000101',poItem='00010')/VendorService.createCertificate
 Authorization: {{vendor1}}
 Content-Type: application/json
 
 {
-  "purchaseOrder": "4500000101",
-  "poItem": "00010",
   "supplierBatch": "SB-A-0001",
   "mfgDate": "2026-09-01",
   "expiryDate": "2028-09-01",
@@ -197,13 +197,11 @@ GET {{host}}/Certificates?$expand=results
 Authorization: {{vendor2}}
 
 ### 6.5 vendor2 uses vendor1's PO item -> 404 (the lot is not visible to vendor2)
-POST {{host}}/createCertificate
+POST {{host}}/POItems(purchaseOrder='4500000101',poItem='00010')/VendorService.createCertificate
 Authorization: {{vendor2}}
 Content-Type: application/json
 
 {
-  "purchaseOrder": "4500000101",
-  "poItem": "00010",
   "supplierBatch": "SB-X-0001",
   "mfgDate": "2026-09-01",
   "expiryDate": "2028-09-01",
@@ -211,13 +209,11 @@ Content-Type: application/json
 }
 
 ### 6.6 vendor2 creates a certificate for its own PO item -> 200
-POST {{host}}/createCertificate
+POST {{host}}/POItems(purchaseOrder='4500000201',poItem='00010')/VendorService.createCertificate
 Authorization: {{vendor2}}
 Content-Type: application/json
 
 {
-  "purchaseOrder": "4500000201",
-  "poItem": "00010",
   "supplierBatch": "SB-B-0001",
   "mfgDate": "2026-09-15",
   "expiryDate": "2028-09-15",
@@ -225,13 +221,11 @@ Content-Type: application/json
 }
 
 ### 6.7 Revision not confirmed -> 400
-POST {{host}}/createCertificate
+POST {{host}}/POItems(purchaseOrder='4500000101',poItem='00020')/VendorService.createCertificate
 Authorization: {{vendor1}}
 Content-Type: application/json
 
 {
-  "purchaseOrder": "4500000101",
-  "poItem": "00020",
   "supplierBatch": "SB-A-0002",
   "mfgDate": "2026-09-01",
   "expiryDate": "2028-09-01",
@@ -239,26 +233,22 @@ Content-Type: application/json
 }
 
 ### 6.8 Expiry before manufacturing date, no batch -> 400 with both messages
-POST {{host}}/createCertificate
+POST {{host}}/POItems(purchaseOrder='4500000101',poItem='00020')/VendorService.createCertificate
 Authorization: {{vendor1}}
 Content-Type: application/json
 
 {
-  "purchaseOrder": "4500000101",
-  "poItem": "00020",
   "mfgDate": "2026-09-01",
   "expiryDate": "2026-08-01",
   "revisionConfirmed": true
 }
 
 ### 6.9 Unknown PO item -> 404
-POST {{host}}/createCertificate
+POST {{host}}/POItems(purchaseOrder='4599999999',poItem='00010')/VendorService.createCertificate
 Authorization: {{vendor1}}
 Content-Type: application/json
 
 {
-  "purchaseOrder": "4599999999",
-  "poItem": "00010",
   "supplierBatch": "SB-A-0009",
   "mfgDate": "2026-09-01",
   "expiryDate": "2028-09-01",
@@ -266,12 +256,10 @@ Content-Type: application/json
 }
 
 ### 6.10 Anonymous -> 401
-POST {{host}}/createCertificate
+POST {{host}}/POItems(purchaseOrder='4500000101',poItem='00010')/VendorService.createCertificate
 Content-Type: application/json
 
 {
-  "purchaseOrder": "4500000101",
-  "poItem": "00010",
   "supplierBatch": "SB-A-0001",
   "mfgDate": "2026-09-01",
   "expiryDate": "2028-09-01",

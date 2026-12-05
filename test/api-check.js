@@ -32,25 +32,27 @@ const iso = offsetDays => new Date(Date.now() + offsetDays * 864e5).toISOString(
 
 (async () => {
   const batch = `T${Date.now().toString(36)}`; // at most 15 characters
-  const input = {
-    purchaseOrder: '4500000101', poItem: '00010', supplierBatch: batch,
-    mfgDate: iso(-60), expiryDate: iso(700), revisionConfirmed: true
-  };
+  const input = { supplierBatch: batch, mfgDate: iso(-60), expiryDate: iso(700), revisionConfirmed: true };
+  // createCertificate is bound to the PO line (Phase 5)
+  const CREATE = "/POItems(purchaseOrder='4500000101',poItem='00010')/VendorService.createCertificate";
 
   section('Done when 1: the same material + revision + batch twice');
-  let r = await call('vendor1', 'POST', '/createCertificate', input);
+  let r = await call('vendor1', 'POST', CREATE, input);
   check('first createCertificate -> 200 with an ID', r.status === 200 && !!r.json?.value, `${r.status} ${r.msg}`);
   const id = r.json?.value;
   if (!id) { console.log('\nCannot continue without a certificate.'); process.exit(1); }
-  r = await call('vendor1', 'POST', '/createCertificate', input);
+  r = await call('vendor1', 'POST', CREATE, input);
   check('second createCertificate -> 409 "Certificate already exists"',
     r.status === 409 && /Certificate already exists/.test(r.msg), `${r.status} ${r.msg}`);
-  r = await call('vendor1', 'POST', '/createCertificate', { ...input, supplierBatch: '' });
+  r = await call('vendor1', 'POST', CREATE, { ...input, supplierBatch: '' });
   check('missing supplier batch -> 400', r.status === 400, `${r.status} ${r.msg}`);
-  r = await call('vendor1', 'POST', '/createCertificate', { ...input, supplierBatch: 'X'.repeat(16) });
+  r = await call('vendor1', 'POST', CREATE, { ...input, supplierBatch: 'X'.repeat(16) });
   check('supplier batch longer than 15 -> 400', r.status === 400, `${r.status}`);
-  r = await call('vendor1', 'POST', '/createCertificate', { ...input, supplierBatch: batch + 'b', revisionConfirmed: false });
+  r = await call('vendor1', 'POST', CREATE, { ...input, supplierBatch: batch + 'b', revisionConfirmed: false });
   check('revision not ticked -> 400', r.status === 400, `${r.status} ${r.msg}`);
+  check('the message names the dialog field revisionConfirmed', r.json?.error?.target === 'revisionConfirmed', `${r.json?.error?.target}`);
+  r = await call('vendor1', 'POST', "/POItems(purchaseOrder='4599999999',poItem='00010')/VendorService.createCertificate", input);
+  check('unknown PO line -> 404', r.status === 404, `${r.status} ${r.msg}`);
 
   r = await call('vendor1', 'GET', `/Certificates(${id})?$expand=results`);
   const cert = r.json;
@@ -80,7 +82,7 @@ const iso = offsetDays => new Date(Date.now() + offsetDays * 864e5).toISOString(
   check('vendor2 list does not contain it', r.status === 200 && !r.json.value.some(c => c.ID === id), `${r.json?.value?.length} certificates`);
   r = await call('vendor2', 'GET', `/Certificates(${id})/pdf`);
   check('vendor2 cannot download its PDF (403 or 404)', [403, 404].includes(r.status), `${r.status}`);
-  r = await call('vendor2', 'POST', '/createCertificate', { ...input, supplierBatch: batch + 'x' });
+  r = await call('vendor2', 'POST', CREATE, { ...input, supplierBatch: batch + 'x' });
   check("vendor2 cannot create a certificate for vendor1's PO item -> 404", r.status === 404, `${r.status} ${r.msg}`);
   r = await call(null, 'POST', `/Certificates(${id})/VendorService.saveDraft`, { results: draft });
   check('anonymous saveDraft -> 401', r.status === 401, `${r.status}`);
@@ -143,9 +145,11 @@ const iso = offsetDays => new Date(Date.now() + offsetDays * 864e5).toISOString(
   check('vendor1 sees only supplier 10100 lots, also with an "or" filter',
     r.status === 200 && r.json.value.length > 0 && r.json.value.every(l => l.Supplier === '10100'), `${r.json?.value?.length} lots`);
   r = await call('vendor2', 'GET', "/POItems?$filter=supplier eq '20200'");
+  check('PO items without purchase order, material or PO date -> 400', r.status === 400, `${r.status} ${r.msg}`);
+  r = await call('vendor2', 'GET', "/POItems?$filter=poDate ge 2026-01-01 and supplier eq '20200'");
   check('vendor2 sees only supplier 20200 PO items',
     r.status === 200 && r.json.value.length > 0 && r.json.value.every(p => p.supplier === '20200'), `${r.json?.value?.length} items`);
-  r = await call('vendor2', 'GET', "/POItems?$filter=supplier eq '10100'");
+  r = await call('vendor2', 'GET', "/POItems?$filter=poDate ge 2026-01-01 and supplier eq '10100'");
   check('vendor2 asking for 10100 PO items gets nothing', r.status === 200 && r.json.value.length === 0, `${r.json?.value?.length}`);
 
   console.log(`\n${failed ? failed + ' check(s) FAILED' : 'All checks passed'}`);

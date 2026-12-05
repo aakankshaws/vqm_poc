@@ -1,0 +1,74 @@
+<core:FragmentDefinition
+  xmlns="sap.m"
+  xmlns:core="sap.ui.core"
+  xmlns:form="sap.ui.layout.form">
+  <!-- Create Certificate (spec 4.1). Model "cc", see CreateCertificateAction.js -->
+  <Dialog
+    id="ccDialog"
+    title="{i18n>createCertificate}"
+    contentWidth="34rem"
+    afterClose=".onAfterClose">
+    <content>
+      <form:SimpleForm editable="true" layout="ColumnLayout" columnsM="1" columnsL="1" columnsXL="1">
+        <form:content>
+          <!-- read-only, from the selected PO line -->
+          <Label text="{i18n>ccPurchaseOrder}"/>
+          <Text id="ccPurchaseOrder" text="{cc>/purchaseOrder} / {cc>/poItem}"/>
+          <Label text="{i18n>ccMaterial}"/>
+          <Text id="ccMaterial" text="{cc>/material}"/>
+          <Label text="{i18n>ccMaterialDescription}"/>
+          <Text id="ccMaterialDescription" text="{cc>/materialDescription}"/>
+
+          <!-- input -->
+          <Label text="{i18n>ccSupplierBatch}" required="true" labelFor="ccSupplierBatch"/>
+          <Input
+            id="ccSupplierBatch"
+            value="{cc>/supplierBatch}"
+            maxLength="15"
+            showValueStateMessage="true"
+            valueState="{= ${cc>/errors/supplierBatch} ? 'Error' : 'None' }"
+            valueStateText="{cc>/errors/supplierBatch}"
+            valueLiveUpdate="true"
+            liveChange=".onChange"/>
+          <Label text="{i18n>ccMfgDate}" required="true" labelFor="ccMfgDate"/>
+          <DatePicker
+            id="ccMfgDate"
+            value="{cc>/mfgDate}"
+            valueFormat="yyyy-MM-dd"
+            maxDate="{cc>/today}"
+            valueState="{= ${cc>/errors/mfgDate} ? 'Error' : 'None' }"
+            valueStateText="{cc>/errors/mfgDate}"
+            change=".onChange"/>
+          <Label text="{i18n>ccExpiryDate}" required="true" labelFor="ccExpiryDate"/>
+          <DatePicker
+            id="ccExpiryDate"
+            value="{cc>/expiryDate}"
+            valueFormat="yyyy-MM-dd"
+            valueState="{= ${cc>/errors/expiryDate} ? 'Error' : 'None' }"
+            valueStateText="{cc>/errors/expiryDate}"
+            change=".onChange"/>
+
+          <!-- the revision checkbox, next to the revision value -->
+          <Label text="{i18n>ccRevision}" required="true" labelFor="ccRevisionConfirmed"/>
+          <CheckBox
+            id="ccRevisionConfirmed"
+            text="{parts: ['i18n>ccConfirmRevision', 'cc>/materialRevision'], formatter: '.formatMessage'}"
+            selected="{cc>/revisionConfirmed}"
+            valueState="{= ${cc>/errors/revisionConfirmed} ? 'Error' : 'None' }"
+            select=".onChange"/>
+        </form:content>
+      </form:SimpleForm>
+    </content>
+    <beginButton>
+      <Button
+        id="ccCreate"
+        type="Emphasized"
+        text="{i18n>ccCreate}"
+        enabled="{cc>/valid}"
+        press=".onCreate"/>
+    </beginButton>
+    <endButton>
+      <Button id="ccCancel" text="{i18n>ccCancel}" press=".onCancel"/>
+    </endButton>
+  </Dialog>
+</core:FragmentDefinition>
