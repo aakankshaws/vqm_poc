@@ -4,6 +4,7 @@
   "description": "Welcome to your new CAP project.",
   "main": "index.js",
   "scripts": {
+    "watch-launchpad": "cds watch --open flpSandbox.html",
     "watch-createcertificate": "cds watch --open createcertificate/webapp/index.html?sap-ui-xx-viewCache=false",
     "watch-certificatelist": "cds watch --open certificatelist/webapp/index.html?sap-ui-xx-viewCache=false",
     "test:api": "node test/api-check.js",

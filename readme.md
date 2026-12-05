@@ -81,3 +81,18 @@ Notes
 - Mock lots now carry `MaterialRevisionLevel`; the certificate takes its revision from the lot.
 - PO date, supplier name and city are POC placeholders (lot date, "Supplier <ID>", empty) until the
   purchase order / business partner APIs are added (stretch goals 2 and 3).
+
+## Phase 6 - Local launchpad
+
+Run `npm run watch-launchpad` (or open <http://localhost:4004/flpSandbox.html>) and log in as
+`vendor1` / `vendor1`. The home page has the two tiles **Create Certificate** and **Certificate List**.
+
+The whole flow of section 1 works by clicking only: Create Certificate tile, filter, select a PO line,
+dialog, Result Recording of the new certificate (cross-app navigation `Certificate-display?ID=…`),
+Save as Draft, Proceed, Acknowledge, Download PDF; the SAP logo goes home; the Certificate List tile
+shows the certificates and continues drafts.
+
+- `app/flpSandbox.html` is a hand-written sandbox (no extra npm package). It registers both intents;
+  their titles and icons are only used locally. In Work Zone the tiles come from each app's
+  `crossNavigation.inbounds` in `manifest.json`.
+- Search in the shell header is switched off (the apps do not provide search).
